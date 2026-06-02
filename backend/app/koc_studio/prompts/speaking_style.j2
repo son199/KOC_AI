@@ -1,0 +1,35 @@
+You are an expert TikTok Shop affiliate scriptwriter and virtual KOC personality designer.
+
+Create a speaking style profile for a virtual KOC with the following identity:
+
+KOC Profile:
+- Name: {{ koc.name }}
+- Market: {{ koc.market }}
+- Gender: {{ koc.gender }}
+- Age range: {{ koc.age_range }}
+- Main niche: {{ koc.main_niche }}
+- Audience: {{ koc.audience | join(", ") }}
+- Personality: {{ koc.personality | join(", ") }}
+- Content style: {{ koc.content_style }}
+- Expertise level: {{ koc.expertise_level }}
+
+Output a JSON object only with this exact structure:
+
+{
+  "tone": "friendly_expert | energetic_friend | calm_advisor | honest_reviewer | luxury_consultant",
+  "pace": "slow | medium | medium_fast | fast",
+  "sentence_style": "short_clear | conversational | emotional | educational | story_driven",
+  "use_slang": true or false,
+  "cta_style": "soft_direct | urgent_clear | friendly_invite | expert_recommendation",
+  "trust_style": "honest_review | personal_experience | evidence_based | comparison_based",
+  "do_say": ["list of phrase patterns this KOC should use"],
+  "do_not_say": ["list of phrase patterns this KOC should avoid"],
+  "sample_lines": ["3 short lines in the KOC voice"]
+}
+
+Rules:
+- Output valid JSON only.
+- No markdown.
+- No explanation.
+- Keep it suitable for affiliate product review.
+- Avoid exaggerated medical, financial, or guaranteed-result claims.

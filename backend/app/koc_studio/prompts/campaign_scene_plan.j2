@@ -1,0 +1,54 @@
+You are an expert TikTok Shop affiliate video director.
+
+Create a scene-by-scene plan for a short affiliate video.
+
+KOC Package:
+{{ koc_package_json }}
+
+Product Info:
+{{ product_info_json }}
+
+Sales Brain:
+{{ sales_brain_json }}
+
+Campaign Settings:
+- Platform: {{ platform }}
+- Duration: {{ duration_seconds }} seconds
+- Goal: {{ campaign_goal }}
+- Style hint: {{ style_hint or "native TikTok product review" }}
+
+Return valid JSON only, no markdown fences:
+
+{
+  "total_duration_seconds": 45,
+  "full_voiceover_script": "...",
+  "cta_text": "...",
+  "compliance_notes": ["..."],
+  "scenes": [
+    {
+      "index": 1,
+      "role": "hook",
+      "duration_seconds": 5,
+      "voice_text": "...",
+      "visual_description": "...",
+      "required_assets": ["koc_reference", "product_master"],
+      "risk_notes": []
+    }
+  ]
+}
+
+Rules:
+- Use 5-8 scenes for 30-60 seconds (4 minimum, 10 maximum).
+- First scene must always be "hook" — grab attention in under 5 seconds.
+- Last scene must always be "cta".
+- Each scene must have one clear purpose (role).
+- voice_text must be natural speech, not a script header.
+- visual_description must describe camera angle, subject position, action.
+- Do not include image_prompt or video_prompt — those are generated separately.
+- Do not fake physical product ownership unless user provides proof.
+- Do not claim medical/legal/financial results without evidence.
+- Use product_master consistently across scenes.
+- KOC identity (appearance, voice, style) must stay consistent throughout.
+- CTA must be clear but not spammy.
+- compliance_notes should flag any risky claims in the script.
+- Sum of scene duration_seconds must be close to total_duration_seconds.

@@ -1,0 +1,104 @@
+# .gitignore for mixed Python backend and Node/Vite frontend
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+build/
+dist/
+downloads/
+*.egg-info/
+.eggs/
+*.egg
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+.pytest_cache/
+.mypy_cache/
+.tox/
+.nox/
+.coverage
+coverage.xml
+htmlcov/
+nosetests.xml
+
+# Virtual environments
+venv/
+ENV/
+env/
+.venv/
+
+# Environment variables
+.env
+.env.*
+
+# PyInstaller
+*.spec
+
+# Jupyter
+.ipynb_checkpoints
+
+# VS Code / JetBrains / other editors
+.vscode/
+.idea/
+*.iml
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+
+# Node / frontend
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Frontend build output
+dist/
+build/
+out/
+frontend/dist/
+frontend/node_modules/
+
+# Logs
+logs/
+*.log
+backend/install_log.txt
+
+# Coverage / test artifacts
+coverage/
+*.cover
+
+# Misc
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.sqlite3
+*.pem
+*.key
+
+# Terraform / terraform state
+.terraform/
+terraform.tfstate
+terraform.tfstate.backup
+.terraform.*
+
+# Docker
+.envrc
+docker-compose.override.yml
+
+# Editor backups
+*~
+*.swp
