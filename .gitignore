@@ -74,6 +74,7 @@ frontend/node_modules/
 # Logs
 logs/
 *.log
+*.err
 backend/install_log.txt
 
 # Coverage / test artifacts
@@ -98,6 +99,14 @@ terraform.tfstate.backup
 # Docker
 .envrc
 docker-compose.override.yml
+
+# Local browser automation profiles / sessions
+.chrome-flow-profile/
+.chrome-st-profile/
+backend/scripts/storage_google.json
+
+# Generated runtime assets
+backend/data/
 
 # Editor backups
 *~

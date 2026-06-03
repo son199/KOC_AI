@@ -19,6 +19,7 @@ from app.koc_studio.models.schemas import (
     ScriptScoreReport,
     ConfirmScriptRequest,
 )
+from app.koc_studio.services.gemini_json import GeminiJSONError, generate_json_with_retry
 
 logger = logging.getLogger("script_service")
 
@@ -132,26 +133,16 @@ class ScriptService:
             request.duration_seconds,
         )
 
-        # Call Gemini
         try:
-            response = self.model.generate_content(
+            script_dict = generate_json_with_retry(
+                self.model,
                 prompt_text,
-                generation_config=GenerationConfig(
-                    temperature=0.75,
-                    max_output_tokens=4096,
-                    response_mime_type="application/json",
-                ),
+                operation_name="Script generation",
+                temperatures=(0.75, 0.25),
+                max_output_tokens=(8192, 12000),
             )
-        except Exception as e:
-            logger.exception("Gemini API error during script generation")
-            raise ScriptError(f"Gemini API call failed: {e}") from e
-
-        raw_text = response.text.strip()
-        try:
-            script_dict = json.loads(raw_text)
-        except json.JSONDecodeError as e:
-            logger.exception("Gemini returned invalid JSON: %s", raw_text[:300])
-            raise ScriptError(f"Gemini returned invalid JSON: {e}") from e
+        except GeminiJSONError as e:
+            raise ScriptError(str(e)) from e
 
         try:
             script = ReviewScript.model_validate(script_dict)

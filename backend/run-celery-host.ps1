@@ -1,0 +1,11 @@
+﻿$env:DATABASE_URL='postgresql+asyncpg://koc_user:koc_pass@localhost:5433/koc_studio'
+$env:REDIS_URL='redis://localhost:6379/0'
+$env:SECRET_KEY='your-super-secret-key-change-this'
+$env:GEMINI_API_KEY='your-gemini-api-key'
+$env:OMNIVOICE_API_KEY='your-omnivoice-api-key'
+$env:STORAGE_BASE_PATH='D:\Code\KOC_AI\backend\data\kocs'
+$env:GOOGLE_SESSION_FILE='D:\Code\KOC_AI\backend\scripts\storage_google.json'
+$env:GROK_SESSION_FILE='D:\Code\KOC_AI\backend\scripts\storage_grok.json'
+$env:GOOGLE_FLOW_CDP_URL='http://127.0.0.1:9222'
+Set-Location 'D:\Code\KOC_AI\backend'
+.\.venv\Scripts\python.exe -m celery -A app.celery_app worker --loglevel=info --pool=solo -c 1

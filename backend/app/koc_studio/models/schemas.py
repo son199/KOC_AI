@@ -1,7 +1,7 @@
 from enum import Enum
 from uuid import UUID
 from datetime import datetime
-from typing import List, Optional, Dict, Literal
+from typing import Any, List, Optional, Dict, Literal
 from pydantic import BaseModel, Field, model_validator, ConfigDict
 
 class MarketEnum(str, Enum):
@@ -98,7 +98,7 @@ class KOCProfileResponse(BaseModel):
     expertise_level: ExpertiseLevelEnum
     content_style: ContentStyleEnum
     phase_status: Dict[str, str]
-    asset_paths: Dict[str, str]
+    asset_paths: Dict[str, Any]
     voice_config: Dict[str, str | float | int | dict | list | None]
     speaking_style: Dict[str, str | bool | list | None]
     sales_brain: Optional[Dict] = None
@@ -256,7 +256,7 @@ class GenerateSalesBrainRequest(BaseModel):
 
 class GenerateSalesBrainResponse(BaseModel):
     koc_id: UUID
-    sales_brain: SalesBrain
+    sales_brain: Optional[SalesBrain] = None
     status: str
 
 class SalesBrainValidationResponse(BaseModel):

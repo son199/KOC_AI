@@ -73,7 +73,7 @@ async def generate_sales_brain(
         raise HTTPException(status_code=500, detail=f"An error occurred: {e}") from e
 
 
-@router.get("/{koc_id}", response_model=GenerateSalesBrainResponse, responses={404: {"description": "Not found"}, 500: {"description": "Data corrupted"}})
+@router.get("/{koc_id}", response_model=GenerateSalesBrainResponse, responses={404: {"description": "KOC not found"}, 500: {"description": "Data corrupted"}})
 async def get_sales_brain(
     koc_id: UUID,
     db: DbDep,
@@ -82,9 +82,10 @@ async def get_sales_brain(
     koc = await _get_koc_or_404(db, koc_id)
 
     if not koc.sales_brain:
-        raise HTTPException(
-            status_code=404,
-            detail="No Sales Brain found for this KOC. Generate one first.",
+        return GenerateSalesBrainResponse(
+            koc_id=koc_id,
+            sales_brain=None,
+            status="missing",
         )
 
     try:

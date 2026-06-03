@@ -70,6 +70,22 @@ const TRUST_TYPE_LABELS: Record<string, string> = {
   expectation_setting: "📋 Expectation Setting",
 };
 
+function isCompleteSalesBrain(value: unknown): value is SalesBrain {
+  if (!value || typeof value !== "object") return false;
+  const brain = value as Partial<SalesBrain>;
+  return (
+    typeof brain.niche === "string" &&
+    Array.isArray(brain.target_audience) &&
+    Array.isArray(brain.buyer_pains) &&
+    Array.isArray(brain.objections) &&
+    Array.isArray(brain.hook_patterns) &&
+    Array.isArray(brain.trust_rules) &&
+    Array.isArray(brain.cta_patterns) &&
+    Array.isArray(brain.banned_claims) &&
+    Array.isArray(brain.safe_claim_guidelines)
+  );
+}
+
 export const SalesBrainPanel: React.FC<SalesBrainPanelProps> = ({ kocId, onNextPhase }) => {
   const { data: koc } = useKOCDetail(kocId);
   const { data: existingBrain, isLoading: isLoadingBrain } = useSalesBrain(kocId);
@@ -87,7 +103,8 @@ export const SalesBrainPanel: React.FC<SalesBrainPanelProps> = ({ kocId, onNextP
   const [ctaTab, setCtaTab] = useState<string>("soft");
   const [validationResult, setValidationResult] = useState<SalesBrainValidation | null>(null);
 
-  const salesBrain: SalesBrain | null = existingBrain?.sales_brain ?? koc?.sales_brain ?? null;
+  const rawSalesBrain = existingBrain?.sales_brain ?? koc?.sales_brain ?? null;
+  const salesBrain: SalesBrain | null = isCompleteSalesBrain(rawSalesBrain) ? rawSalesBrain : null;
   const isPhase4Passed = koc?.phase_status?.phase_4 === "passed";
 
   // Auto-enable strict compliance for high-risk niches

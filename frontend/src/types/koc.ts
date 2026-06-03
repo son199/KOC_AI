@@ -181,7 +181,7 @@ export interface GenerateSalesBrainRequest {
 
 export interface GenerateSalesBrainResponse {
   koc_id: string;
-  sales_brain: SalesBrain;
+  sales_brain: SalesBrain | null;
   status: string;
 }
 

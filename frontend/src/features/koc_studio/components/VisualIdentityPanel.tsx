@@ -50,6 +50,14 @@ export const VisualIdentityPanel: React.FC<VisualIdentityPanelProps> = ({ kocId,
     }
   }, [taskData, refetchAssets]);
 
+  useEffect(() => {
+    if (taskId && assets && assets.length > 0) {
+      setProgress(100);
+      setTaskId(null);
+      toast.success("AI đã vẽ xong và đồng bộ ảnh chân dung!");
+    }
+  }, [assets, taskId]);
+
   const handleGenerate = async () => {
     setIsTriggering(true);
     try {

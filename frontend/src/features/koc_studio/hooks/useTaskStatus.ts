@@ -40,7 +40,8 @@ export function useKOCAssets(kocId: string, enabled: boolean) {
       return res.data;
     },
     enabled: enabled && !!kocId,
-    staleTime: 10000
+    refetchInterval: enabled ? 3000 : false,
+    staleTime: 0
   });
 }
 

@@ -41,6 +41,17 @@ async def generate_visual(
         # 1. Fetch KOC profile or raise 404
         koc = await KOCService.get_koc_or_404(db, koc_id)
 
+        session_file = Path(settings.GOOGLE_SESSION_FILE)
+        if not settings.GOOGLE_FLOW_CDP_URL and not session_file.exists():
+            raise HTTPException(
+                status_code=status.HTTP_412_PRECONDITION_FAILED,
+                detail=(
+                    "Google Labs session is missing. Run "
+                    "`cd backend && python scripts/auth_generator_google.py`, "
+                    "then restart backend/celery."
+                )
+            )
+
         # 2. Build creative batch prompts using visual prompt service
         prompts = await visual_prompt_service.generate_batch_prompts(koc, count=body.count)
 
@@ -110,6 +121,8 @@ async def list_visual_assets(koc_id: UUID, db: AsyncSession = Depends(get_db)):
         for file in assets_dir.glob("*.png"):
             # Exclude the master 'portrait.png' to show raw generated images only
             if file.name == "portrait.png":
+                continue
+            if file.name.startswith("error_"):
                 continue
             stat = file.stat()
             files.append({

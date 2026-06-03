@@ -5,13 +5,13 @@ from uuid import UUID
 
 from jinja2 import Environment, FileSystemLoader
 import google.generativeai as genai
-from google.generativeai.types import GenerationConfig
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import settings
 from app.koc_studio.models.koc_profile import KOCProfile
 from app.koc_studio.models.schemas import SalesBrain
+from app.koc_studio.services.gemini_json import GeminiJSONError, generate_json_with_retry
 
 logger = logging.getLogger("sales_brain_service")
 
@@ -84,27 +84,14 @@ class SalesBrainService:
 
         logger.info(f"Generating Sales Brain for KOC {koc_id} on platform={target_platform}")
 
-        # Call Gemini in JSON mode
         try:
-            response = self.model.generate_content(
+            sales_brain_dict = generate_json_with_retry(
+                self.model,
                 prompt_text,
-                generation_config=GenerationConfig(
-                    temperature=0.7,
-                    max_output_tokens=4096,
-                    response_mime_type="application/json",
-                ),
+                operation_name="Sales Brain",
             )
-        except Exception as e:
-            logger.exception("Gemini API error for Sales Brain")
-            raise SalesBrainError(f"Gemini API call failed: {e}") from e
-
-        # Parse response text
-        raw_text = response.text.strip()
-        try:
-            sales_brain_dict = json.loads(raw_text)
-        except json.JSONDecodeError as e:
-            logger.exception("Gemini returned invalid JSON for Sales Brain: %s", raw_text[:200])
-            raise SalesBrainError(f"Gemini returned invalid JSON: {e}") from e
+        except GeminiJSONError as e:
+            raise SalesBrainError(str(e)) from e
 
         # Validate with Pydantic
         try:

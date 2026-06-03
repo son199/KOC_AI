@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     STORAGE_BASE_PATH: str = "/app/data/kocs"
     GOOGLE_SESSION_FILE: str
     GROK_SESSION_FILE: str
+    GOOGLE_FLOW_CDP_URL: str | None = None
+    PLAYWRIGHT_HEADLESS: bool = True
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 
     model_config = SettingsConfigDict(

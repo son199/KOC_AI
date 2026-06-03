@@ -1,77 +1,132 @@
 import asyncio
 import os
+import json
+import subprocess
+import urllib.request
 from pathlib import Path
 from playwright.async_api import async_playwright
 
+FLOW_URL = "https://labs.google/fx/vi/tools/flow"
+SESSION_PATH = Path("scripts/storage_google.json")
+CDP_URL = "http://127.0.0.1:9222"
+
+
+def _chrome_executable() -> str:
+    candidates = [
+        os.environ.get("CHROME_PATH"),
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    for candidate in candidates:
+        if candidate and Path(candidate).exists():
+            return candidate
+    raise FileNotFoundError("Chrome executable not found. Set CHROME_PATH to chrome.exe.")
+
+
+def _user_data_dir() -> Path:
+    return Path(os.environ.get(
+        "CHROME_USER_DATA_DIR",
+        str(Path(os.environ["LOCALAPPDATA"]) / "Google" / "Chrome" / "User Data")
+    ))
+
+
+def _resolve_profile_directory(user_data_dir: Path) -> str:
+    requested = os.environ.get("CHROME_PROFILE_DIRECTORY")
+    if requested:
+        return requested
+
+    requested_name = os.environ.get("CHROME_PROFILE_NAME", "ST")
+    local_state = user_data_dir / "Local State"
+    if local_state.exists():
+        data = json.loads(local_state.read_text(encoding="utf-8"))
+        info_cache = data.get("profile", {}).get("info_cache", {})
+        for directory, info in info_cache.items():
+            if info.get("name", "").casefold() == requested_name.casefold():
+                return directory
+
+        print("Chrome profile name was not found. Available profiles:")
+        for directory, info in info_cache.items():
+            print(f"  {directory}: {info.get('name', '')} ({info.get('user_name', '')})")
+
+    return "Default"
+
+
+def _cdp_is_ready() -> bool:
+    try:
+        with urllib.request.urlopen(f"{CDP_URL}/json/version", timeout=1) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
+def _launch_real_chrome() -> subprocess.Popen:
+    chrome_path = _chrome_executable()
+    user_data_dir = _user_data_dir()
+    profile_directory = _resolve_profile_directory(user_data_dir)
+
+    print(f"Launching real Chrome: {chrome_path}")
+    print(f"Using user data dir: {user_data_dir}")
+    print(f"Using profile directory: {profile_directory}")
+    print("If Chrome refuses to start, close all Chrome windows and run this script again.")
+
+    return subprocess.Popen([
+        chrome_path,
+        "--remote-debugging-port=9222",
+        "--remote-debugging-address=0.0.0.0",
+        f"--user-data-dir={user_data_dir}",
+        f"--profile-directory={profile_directory}",
+        FLOW_URL,
+    ])
+
+
 async def run():
-    print("Initializing browser for Google authentication...")
+    print("Initializing real Chrome session export for Google Labs FX...")
     
     # Ensure scripts directory exists
     os.makedirs("scripts", exist_ok=True)
-    session_path = "scripts/storage_google.json"
 
     async with async_playwright() as p:
-        # 1. Launch headed browser
-        browser = await p.chromium.launch(
-            headless=False,
-            args=[
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-extensions",
-                "--disable-plugins",
-            ],
-            ignore_default_args=["--enable-automation"]
-        )
+        if not _cdp_is_ready():
+            _launch_real_chrome()
+            for _ in range(30):
+                if _cdp_is_ready():
+                    break
+                await asyncio.sleep(1)
 
-        # 2. Create context with anti-fingerprint details
-        context = await browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            viewport={"width": 1366, "height": 768},
-            ignore_https_errors=True
-        )
+        if not _cdp_is_ready():
+            raise RuntimeError("Chrome DevTools port 9222 is not available.")
 
-        # 3. Add script to erase automation trace
-        await context.add_init_script("""
-            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-            Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
-            window.chrome = { runtime: {} };
-        """)
-
-        page = await context.new_page()
-
-        # 4. Navigate to Google accounts
-        print("Navigating to Google Sign In...")
-        await page.goto("https://accounts.google.com")
+        browser = await p.chromium.connect_over_cdp(CDP_URL)
+        context = browser.contexts[0] if browser.contexts else await browser.new_context()
+        page = context.pages[0] if context.pages else await context.new_page()
+        await page.goto(FLOW_URL, wait_until="domcontentloaded", timeout=30000)
 
         print("\n" + "="*60)
-        print("IMPORTANT: Please complete the Google Sign-in within the opened browser window.")
-        print("Once you are fully signed in and see your account dashboard, press Enter here to save...")
+        print("Use the opened REAL Chrome window to access Google Labs FX Flow.")
+        print("If Flow is already open and signed in, press Enter here to save.")
+        print("If not signed in, sign in manually in your normal Chrome profile first.")
         print("="*60 + "\n")
 
-        # 5. Wait for user command in shell
-        input("Press Enter here when sign-in is complete...")
+        input("Press Enter here when Google Flow is open and authenticated...")
 
-        # 6. Verify authentication
         print("Verifying session against Google Labs FX Flow...")
         try:
-            await page.goto("https://labs.google/fx/vi/tools/flow", wait_until="networkidle", timeout=15000)
+            await page.goto(FLOW_URL, wait_until="domcontentloaded", timeout=30000)
             current_url = page.url
             if "accounts.google.com" in current_url or "signin" in current_url:
-                print("Verification FAILED: Still being redirected to Login page. Please try again.")
+                print("Verification FAILED: Still being redirected to Login page.")
             else:
                 print("Verification SUCCESSFUL! Signed in successfully.")
-                # Save session state
-                await context.storage_state(path=session_path)
-                print(f"Session successfully saved to: {session_path}")
+                await context.storage_state(path=str(SESSION_PATH))
+                print(f"Session successfully saved to: {SESSION_PATH}")
         except Exception as e:
             print(f"Verification error occurred: {e}")
             print("Will attempt to save state anyway...")
-            await context.storage_state(path=session_path)
-            print(f"Session saved to: {session_path}")
+            await context.storage_state(path=str(SESSION_PATH))
+            print(f"Session saved to: {SESSION_PATH}")
 
         await browser.close()
-        print("Browser closed. Auth session generation complete.")
+        print("Auth session export complete.")
 
 if __name__ == "__main__":
     asyncio.run(run())
