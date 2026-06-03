@@ -1,0 +1,23 @@
+# AI KOC Studio - General AI Coding Rules
+
+This file provides root-level guidelines for any AI coding assistant interacting with this repository.
+For detailed instructions, refer to the documents in the `.ai/` directory.
+
+## Core Directives
+1. **Vietnamese Language Preference**: Always reply in Vietnamese (Tiếng Việt) to the user.
+2. **Context Awareness**: Read the project structure, tech stack, and phase roadmap in [.ai/PROJECT_CONTEXT.md](file:///e:/Dự Án 2/.ai/PROJECT_CONTEXT.md) before writing code.
+3. **No Placeholders**: Never write placeholders, `# TODO`, or ellipsis (`...`) in code. Write complete, production-ready code with full implementations.
+4. **Follow Guidelines**:
+   - Backend changes MUST comply with [.ai/BACKEND_GUIDELINES.md](file:///e:/Dự Án 2/.ai/BACKEND_GUIDELINES.md).
+   - Frontend changes MUST comply with [.ai/FRONTEND_GUIDELINES.md](file:///e:/Dự Án 2/.ai/FRONTEND_GUIDELINES.md).
+   - For commands, migrations, and execution steps, consult [.ai/WORKFLOW_COMMANDS.md](file:///e:/Dự Án 2/.ai/WORKFLOW_COMMANDS.md).
+
+## Critical Tech Stack Rules
+- **Backend**: FastAPI 0.111+, SQLAlchemy 2.0 (async pattern using `AsyncSession`), Pydantic v2 schemas, Celery tasks, Playwright for web automation (with stealth/anti-detection configurations).
+- **Frontend**: React 18, Vite 5, TypeScript, TailwindCSS + Shadcn/ui, Zustand 4 for global state, TanStack Query v5 (React Query) for server state.
+
+## Guidelines Directory Structure
+- [.ai/PROJECT_CONTEXT.md](file:///e:/Dự Án 2/.ai/PROJECT_CONTEXT.md) - System overview, directory structure, phases.
+- [.ai/BACKEND_GUIDELINES.md](file:///e:/Dự Án 2/.ai/BACKEND_GUIDELINES.md) - Code style, DB queries, Celery tasks, Playwright guidelines.
+- [.ai/FRONTEND_GUIDELINES.md](file:///e:/Dự Án 2/.ai/FRONTEND_GUIDELINES.md) - State management, page/component layout, styling, and hooks.
+- [.ai/WORKFLOW_COMMANDS.md](file:///e:/Dự Án 2/.ai/WORKFLOW_COMMANDS.md) - Setup, running servers, workers, migrations, and tests.

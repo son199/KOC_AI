@@ -1,19 +1,45 @@
 import React, { useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
-import { ChevronLeft, User, Image, Mic, Brain, ShieldAlert, Sparkles, CheckCircle2 } from "lucide-react";
+import {
+  ChevronLeft,
+  User,
+  Image,
+  Mic,
+  Brain,
+  ShieldAlert,
+  Sparkles,
+  CheckCircle2,
+  FileText,
+  ShieldCheck,
+  Film,
+  Package
+} from "lucide-react";
 
 import { useKOCDetail } from "../hooks/useKOCProfile";
 import { toast } from "sonner";
 import { VisualIdentityPanel } from "../components/VisualIdentityPanel";
 import { VoiceIdentityPanel } from "../components/VoiceIdentityPanel";
 import { SalesBrainPanel } from "../components/SalesBrainPanel";
+import { ScriptEditorPanel } from "../components/ScriptEditorPanel";
+import { ComplianceEditor } from "../components/ComplianceEditor";
+import { VideoPreviewPanel } from "../components/VideoPreviewPanel";
+import { FinalReadinessPanel } from "../components/FinalReadinessPanel";
 
 export const KOCDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   
   const { data: koc, isLoading, isError } = useKOCDetail(id || "");
-  const [activeTab, setActiveTab] = useState<"profile" | "visual" | "voice" | "sales-brain">("profile");
+  const [activeTab, setActiveTab] = useState<
+    | "profile"
+    | "visual"
+    | "voice"
+    | "sales-brain"
+    | "script-engine"
+    | "compliance-guard"
+    | "video-preview"
+    | "final-readiness"
+  >("profile");
 
   if (isLoading) {
     return (
@@ -37,7 +63,16 @@ export const KOCDetailPage: React.FC = () => {
     );
   }
 
-  const handleNextPhase = (nextTab: "visual" | "voice" | "sales-brain") => {
+  const handleNextPhase = (
+    nextTab:
+      | "visual"
+      | "voice"
+      | "sales-brain"
+      | "script-engine"
+      | "compliance-guard"
+      | "video-preview"
+      | "final-readiness"
+  ) => {
     setActiveTab(nextTab);
     toast.success(`Chuyển tiếp thành công sang thiết lập tiếp theo!`);
   };
@@ -64,12 +99,16 @@ export const KOCDetailPage: React.FC = () => {
       </div>
 
       {/* Tabs navigation bar */}
-      <div className="flex border-b border-white/5 space-x-4">
+      <div className="flex border-b border-white/5 space-x-4 overflow-x-auto pb-1">
         {[
           { id: "profile", label: "1. Core Profile", icon: User },
           { id: "visual", label: "2. Visual Identity", icon: Image, status: koc.phase_status?.phase_2 },
           { id: "voice", label: "3. Voice Identity", icon: Mic, status: koc.phase_status?.phase_3 },
-          { id: "sales-brain", label: "4. Sales Brain", icon: Brain, status: koc.phase_status?.phase_4 }
+          { id: "sales-brain", label: "4. Sales Brain", icon: Brain, status: koc.phase_status?.phase_4 },
+          { id: "script-engine", label: "5. Script Engine", icon: FileText, status: koc.phase_status?.phase_5 },
+          { id: "compliance-guard", label: "6. Compliance Guard", icon: ShieldCheck, status: koc.phase_status?.phase_6 },
+          { id: "video-preview", label: "7. Test Video", icon: Film, status: koc.phase_status?.phase_7 },
+          { id: "final-readiness", label: "8. Package Export", icon: Package, status: koc.phase_status?.phase_8 }
         ].map((tab) => {
           const TabIcon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -161,7 +200,23 @@ export const KOCDetailPage: React.FC = () => {
         )}
 
         {activeTab === "sales-brain" && (
-          <SalesBrainPanel kocId={koc.id} />
+          <SalesBrainPanel kocId={koc.id} onNextPhase={() => handleNextPhase("script-engine")} />
+        )}
+
+        {activeTab === "script-engine" && (
+          <ScriptEditorPanel kocId={koc.id} onNextPhase={() => handleNextPhase("compliance-guard")} />
+        )}
+
+        {activeTab === "compliance-guard" && (
+          <ComplianceEditor kocId={koc.id} koc={koc} onNextPhase={() => handleNextPhase("video-preview")} />
+        )}
+
+        {activeTab === "video-preview" && (
+          <VideoPreviewPanel kocId={koc.id} koc={koc} onNextPhase={() => handleNextPhase("final-readiness")} />
+        )}
+
+        {activeTab === "final-readiness" && (
+          <FinalReadinessPanel kocId={koc.id} koc={koc} />
         )}
       </div>
     </div>

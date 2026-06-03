@@ -11,6 +11,7 @@ import {
 interface Props {
   readonly kocId: string;
   readonly koc: KOCProfileResponse;
+  readonly onNextPhase?: () => void;
 }
 
 const BACKGROUND_STYLES: { value: BackgroundStyle; label: string }[] = [
@@ -112,7 +113,7 @@ function FakeProgressBar({ active }: { readonly active: boolean }) {
 
 // ── Main Component ───────────────────────────────────────────────────────────
 
-export function VideoPreviewPanel({ kocId, koc }: Props) {
+export function VideoPreviewPanel({ kocId, koc, onNextPhase }: Props) {
   const phaseStatus = koc.phase_status ?? {};
   const phase7Passed = phaseStatus["phase_7"] === "passed";
 
@@ -357,8 +358,17 @@ export function VideoPreviewPanel({ kocId, koc }: Props) {
 
       {/* Phase 7 passed badge */}
       {phase7Passed && (
-        <div className="rounded-md bg-green-50 border border-green-200 p-3 text-sm text-green-700 font-medium text-center">
-          ✓ Phase 7 đã hoàn thành — KOC Test Video sẵn sàng
+        <div className="rounded-md bg-green-50 border border-green-200 p-4 text-sm text-green-700 font-medium flex items-center justify-between">
+          <span>✓ Phase 7 đã hoàn thành — KOC Test Video sẵn sàng</span>
+          {onNextPhase && (
+            <button
+              type="button"
+              onClick={onNextPhase}
+              className="bg-green-600 hover:bg-green-700 text-white rounded-lg px-4 py-1.5 text-xs font-bold transition cursor-pointer"
+            >
+              Tiếp tục Phase 8 — KOC Package Export
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -62,3 +62,5 @@ Rules:
 - `safe_script` should remain null in this response (will be filled by rewrite endpoint if needed).
 - If `strict_mode` is true, treat "medium" risks as "high".
 - Output valid JSON only. No markdown, no explanation.
+- CRITICAL: Escape all double quotes inside JSON string values (such as in `claim_text`, `reason`, `suggested_rewrite`) as `\"`. Do not use raw double quotes inside strings.
+

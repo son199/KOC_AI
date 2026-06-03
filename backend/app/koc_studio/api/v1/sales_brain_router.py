@@ -82,10 +82,9 @@ async def get_sales_brain(
     koc = await _get_koc_or_404(db, koc_id)
 
     if not koc.sales_brain:
-        return GenerateSalesBrainResponse(
-            koc_id=koc_id,
-            sales_brain=None,
-            status="missing",
+        raise HTTPException(
+            status_code=404,
+            detail=f"Sales Brain not found for KOC: {koc_id}",
         )
 
     try:

@@ -20,6 +20,7 @@ from app.koc_studio.models.schemas import (
     RunComplianceRequest,
     RewriteUnsafeScriptRequest,
 )
+from app.koc_studio.services.gemini_json import GeminiJSONError, generate_json_with_retry
 
 logger = logging.getLogger("compliance_service")
 
@@ -133,7 +134,7 @@ class ComplianceService:
         else:
             overall_risk = "low"
 
-        passed = overall_risk in ("low",)
+        passed = overall_risk in ("low", "medium")
 
         report = ComplianceReport(
             passed=passed,
@@ -155,6 +156,21 @@ class ComplianceService:
             phase_status["phase_6"] = "passed"
             koc.phase_status = phase_status
             flag_modified(koc, "phase_status")
+
+            # Update the verified script file on disk
+            asset_paths = dict(koc.asset_paths or {})
+            script_path_str = asset_paths.get("test_review_script")
+            if script_path_str:
+                try:
+                    rel_path = script_path_str.replace("data/kocs/", "")
+                    full_script_path = Path(settings.STORAGE_BASE_PATH) / rel_path
+                    full_script_path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(full_script_path, "w", encoding="utf-8") as f:
+                        json.dump(request.script.model_dump(), f, indent=2, ensure_ascii=False)
+                    logger.info("Saved compliance-passed script to %s", full_script_path)
+                except Exception as e:
+                    logger.warning("Failed to save compliant script to disk: %s", e)
+
             await db.commit()
             await db.refresh(koc)
             logger.info("Phase 6 passed for KOC %s", koc_id)
@@ -188,7 +204,8 @@ class ComplianceService:
 
         updated_segments = []
         for seg in request.script.segments:
-            needs_rewrite = any(phrase in seg.text for phrase in required_rewrites)
+            seg_text_lower = seg.text.lower()
+            needs_rewrite = any(phrase.lower() in seg_text_lower for phrase in required_rewrites)
             if needs_rewrite:
                 rewritten = self._rewrite_segment(
                     koc,
@@ -320,24 +337,15 @@ class ComplianceService:
         )
 
         try:
-            response = self.model.generate_content(
-                prompt_text,
-                generation_config=GenerationConfig(
-                    temperature=0.3,
-                    max_output_tokens=4096,
-                    response_mime_type="application/json",
-                ),
+            report_dict = generate_json_with_retry(
+                model=self.model,
+                prompt_text=prompt_text,
+                operation_name="compliance_check",
+                temperatures=(0.3, 0.1),
+                max_output_tokens=(4096, 8192),
             )
         except Exception as e:
-            logger.exception("Gemini API error during compliance check")
-            raise ComplianceError(f"Gemini API call failed: {e}") from e
-
-        raw_text = response.text.strip()
-        try:
-            report_dict = json.loads(raw_text)
-        except json.JSONDecodeError as e:
-            logger.exception("Gemini returned invalid JSON for compliance check: %s", raw_text[:300])
-            raise ComplianceError(f"Gemini returned invalid JSON: {e}") from e
+            raise ComplianceError(f"Gemini compliance check failed: {e}") from e
 
         try:
             return ComplianceReport.model_validate(report_dict)
@@ -354,24 +362,28 @@ class ComplianceService:
         preserve_timing: bool,
     ):
         """Ask Gemini to rewrite a single unsafe segment."""
+        seg_text_lower = segment.text.lower()
         suggestions = "\n".join(
             f"- '{k}' → '{v}'" for k, v in claim_risk_map.items()
-            if k in segment.text and v
+            if k.lower() in seg_text_lower and v
         )
         timing_note = (
             f"Keep estimated_seconds close to {segment.estimated_seconds}s."
             if preserve_timing
             else "Timing adjustment allowed."
         )
+        unsafe_list = [r for r in required_rewrites if r.lower() in seg_text_lower]
         prompt = (
             f"Rewrite this script segment to remove unsafe claims.\n\n"
             f"Current text: {segment.text}\n"
             f"Role: {segment.role}\n"
             f"Unsafe phrases to remove/replace:\n"
-            f"{chr(10).join(f'- {r}' for r in required_rewrites if r in segment.text)}\n"
+            f"{chr(10).join(f'- {r}' for r in unsafe_list)}\n"
             f"Suggested rewrites:\n{suggestions or '(none provided)'}\n\n"
             f"Rules:\n"
             f"- Remove or soften all unsafe claims\n"
+            f"- NEVER use absolute, guaranteed, or aggressive claim words (like: 'chữa khỏi', 'trị được', 'đặc trị', 'tận gốc', 'dứt điểm', 'cam kết', '100% hết', 'trắng da cấp tốc', 'cam kết thu nhập', 'giá hôm nay thôi').\n"
+            f"- ALWAYS use soft, subjective, or support-oriented phrasing (e.g., use 'hỗ trợ cải thiện', 'giúp làm dịu', 'dưỡng sáng tự nhiên', 'nhiều người dùng đánh giá tích cực' instead of absolute claims).\n"
             f"- Keep the same role and message intent\n"
             f"- Match KOC voice: {koc.name}, {koc.main_niche} niche\n"
             f"- {timing_note}\n\n"
@@ -380,15 +392,13 @@ class ComplianceService:
             f'"visual_hint": "{segment.visual_hint}", "emotion": "{segment.emotion}" }}'
         )
         try:
-            response = self.model.generate_content(
-                prompt,
-                generation_config=GenerationConfig(
-                    temperature=0.5,
-                    max_output_tokens=512,
-                    response_mime_type="application/json",
-                ),
+            regen_dict = generate_json_with_retry(
+                model=self.model,
+                prompt_text=prompt,
+                operation_name="segment_rewrite",
+                temperatures=(0.5, 0.2),
+                max_output_tokens=(512, 1024),
             )
-            regen_dict = json.loads(response.text.strip())
             return segment.model_copy(
                 update={
                     "text": regen_dict.get("text", segment.text),

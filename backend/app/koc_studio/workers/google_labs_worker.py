@@ -4,6 +4,7 @@ import json
 import logging
 import time
 import urllib.request
+import shutil
 from uuid import UUID
 from urllib.parse import urlparse
 from pathlib import Path
@@ -626,6 +627,441 @@ def generate_koc_visuals(self, koc_id: str, prompts: list[str], count: int) -> d
     """Synchronous Celery task mapping back into async eventloop."""
     try:
         return asyncio.run(_async_generate_koc_visuals(self, koc_id, prompts, count))
+    except (SessionExpiredError, FileNotFoundError):
+        raise
+    except Exception as exc:
+        raise self.retry(exc=exc)
+
+async def _async_setup_playwright_flow(p):
+    cdp_url = settings.GOOGLE_FLOW_CDP_URL
+    session_file = settings.GOOGLE_SESSION_FILE
+    if cdp_url:
+        logger.info("Connecting to real Chrome via CDP: %s", cdp_url)
+        browser = await p.chromium.connect_over_cdp(_resolve_cdp_endpoint(cdp_url))
+        context = browser.contexts[0] if browser.contexts else await browser.new_context()
+        page = next(
+            (existing_page for existing_page in context.pages if "labs.google/fx" in existing_page.url),
+            None,
+        )
+        if not page:
+            page = await context.new_page()
+    else:
+        browser = await p.chromium.launch(
+            headless=settings.PLAYWRIGHT_HEADLESS,
+            args=[
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-accelerated-2d-canvas",
+                "--no-first-run",
+                "--no-zygote",
+                "--disable-gpu",
+                "--window-size=1366,768",
+            ]
+        )
+
+        context = await browser.new_context(
+            storage_state=session_file,
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            viewport={"width": 1366, "height": 768},
+            locale="vi-VN",
+            timezone_id="Asia/Ho_Chi_Minh",
+            ignore_https_errors=True
+        )
+
+        # Anti-detect script injection
+        await context.add_init_script("""
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+            Object.defineProperty(navigator, 'languages', { get: () => ['vi-VN', 'vi', 'en-US'] });
+            window.chrome = { runtime: {}, loadTimes: function(){}, csi: function(){} };
+            Object.defineProperty(navigator, 'permissions', {
+                query: (p) => Promise.resolve({ state: p.name === 'notifications' ? 'denied' : 'granted' })
+            });
+        """)
+
+        page = await context.new_page()
+
+    TARGET_URL = "https://labs.google/fx/vi/tools/flow"
+    await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=30000)
+
+    if "accounts.google.com" in page.url or "signin" in page.url:
+        if not cdp_url:
+            await browser.close()
+        raise SessionExpiredError("Google session expired. Re-authenticate via scripts/auth_generator_google.py")
+
+    await _enter_flow_workspace(page)
+    await _open_latest_flow_project_if_needed(page)
+    return browser, context, page
+
+async def _async_generate_face_candidates(task, koc_id: str, prompts: list[str]) -> dict:
+    output_dir = Path(settings.STORAGE_BASE_PATH) / koc_id / "assets" / "faces"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    saved_files = []
+    
+    async with async_playwright() as p:
+        browser, context, page = await _async_setup_playwright_flow(p)
+        await _configure_flow_image_generation(page, count=1)
+
+        for i, prompt in enumerate(prompts):
+            logger.info(f"Generating face candidate {i+1}/{len(prompts)} for KOC {koc_id}")
+            try:
+                file_paths = await _generate_single_image(
+                    page, prompt, output_dir, koc_id, i, expected_count=1
+                )
+                if file_paths:
+                    raw_img = file_paths[0]
+                    cropped_filename = f"face_candidate_{i+1}.png"
+                    cropped_path = output_dir / cropped_filename
+                    
+                    from PIL import Image
+                    img = Image.open(raw_img)
+                    w, h = img.size
+                    crop_size = min(w, int(h * 0.6))
+                    left = (w - crop_size) // 2
+                    top = int(h * 0.05)
+                    right = left + crop_size
+                    bottom = top + crop_size
+                    cropped = img.crop((left, top, right, bottom)).resize((512, 512), Image.LANCZOS)
+                    cropped.save(cropped_path, "PNG", quality=95)
+                    
+                    if raw_img.exists():
+                        raw_img.unlink()
+                        
+                    saved_files.append(cropped_filename)
+                
+                await asyncio.sleep(2.0)
+            except Exception as e:
+                logger.exception(f"Failed to generate face candidate {i+1}")
+                continue
+
+        if not settings.GOOGLE_FLOW_CDP_URL:
+            await browser.close()
+
+    if not saved_files:
+        raise ImageGenerationError("Zero face candidates successfully created.")
+
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.database import AsyncSessionLocal
+    async with AsyncSessionLocal() as session:
+        koc = await session.get(KOCProfile, UUID(koc_id))
+        if koc:
+            asset_paths = dict(koc.asset_paths or {})
+            asset_paths["face_candidates"] = saved_files
+            koc.asset_paths = asset_paths
+            flag_modified(koc, "asset_paths")
+            await session.commit()
+
+    return {"koc_id": koc_id, "saved_files": saved_files, "count": len(saved_files)}
+
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    autoretry_for=(ImageGenerationError, TimeoutError),
+    dont_autoretry_for=(SessionExpiredError, FileNotFoundError),
+    rate_limit="2/m",
+    name="workers.google_labs_worker.generate_face_candidates"
+)
+def generate_face_candidates(self, koc_id: str, prompts: list[str]) -> dict:
+    try:
+        return asyncio.run(_async_generate_face_candidates(self, koc_id, prompts))
+    except (SessionExpiredError, FileNotFoundError):
+        raise
+    except Exception as exc:
+        raise self.retry(exc=exc)
+
+async def _async_generate_body_references(task, koc_id: str, prompts: list[dict]) -> dict:
+    output_dir = Path(settings.STORAGE_BASE_PATH) / koc_id / "assets" / "body"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    saved_files = {}
+
+    # Chuẩn bị Face-Lock helpers
+    from app.koc_studio.services.face_consistency_processor import get_face_lock_processor
+    from app.koc_studio.services.character_dna_service import CharacterDNAService
+
+    face_ref_path = Path(settings.STORAGE_BASE_PATH) / koc_id / "assets" / "faces" / "face_reference.png"
+    hair_suffix = CharacterDNAService().build_hair_prompt_suffix(koc_id)
+    face_lock = get_face_lock_processor()
+    
+    async with async_playwright() as p:
+        browser, context, page = await _async_setup_playwright_flow(p)
+        await _configure_flow_image_generation(page, count=1)
+
+        for i, item in enumerate(prompts):
+            shot_type = item["shot_type"]
+            # Inject hair fingerprint vào prompt để lock tóc
+            prompt = item["prompt"]
+            if hair_suffix:
+                prompt = f"{prompt}\n{hair_suffix}"
+            filename = item["filename"]
+            logger.info(f"Generating body reference {shot_type} for KOC {koc_id}")
+            try:
+                file_paths = await _generate_single_image(
+                    page, prompt, output_dir, koc_id, i, expected_count=1
+                )
+                if file_paths:
+                    target_path = output_dir / filename
+                    if target_path.exists():
+                        target_path.unlink()
+                    shutil.move(str(file_paths[0]), str(target_path))
+                    saved_files[shot_type] = filename
+
+                    # ── Face-Lock Pipeline ─────────────────────────────────────
+                    if face_ref_path.exists():
+                        try:
+                            lock_result = face_lock.process(target_path, koc_id, face_ref_path)
+                            logger.info(
+                                f"[FaceLock] body/{filename}: "
+                                f"sim={lock_result['similarity_before']:.3f} → "
+                                f"{lock_result['similarity_after']:.3f} [{lock_result['status']}]"
+                            )
+                        except Exception as lock_err:
+                            logger.warning(f"[FaceLock] body/{filename} failed (non-blocking): {lock_err}")
+                    # ──────────────────────────────────────────────────────────
+
+                await asyncio.sleep(2.0)
+            except Exception as e:
+                logger.exception(f"Failed to generate body reference {shot_type}")
+                continue
+
+        if not settings.GOOGLE_FLOW_CDP_URL:
+            await browser.close()
+
+    if not saved_files:
+        raise ImageGenerationError("Zero body references successfully created.")
+
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.database import AsyncSessionLocal
+    async with AsyncSessionLocal() as session:
+        koc = await session.get(KOCProfile, UUID(koc_id))
+        if koc:
+            asset_paths = dict(koc.asset_paths or {})
+            for st, fn in saved_files.items():
+                db_key = f"body_{st}" if st in ["full_front", "waist_up", "close_up"] else f"body_{st}"
+                if st == "full_body":
+                    db_key = "body_full_front"
+                elif st == "waist_up":
+                    db_key = "body_waist_up"
+                elif st == "close_up" or st == "close_up_review":
+                    db_key = "body_close_up"
+                asset_paths[db_key] = str(output_dir / fn)
+            koc.asset_paths = asset_paths
+            flag_modified(koc, "asset_paths")
+            await session.commit()
+
+    return {"koc_id": koc_id, "saved_files": saved_files}
+
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    autoretry_for=(ImageGenerationError, TimeoutError),
+    dont_autoretry_for=(SessionExpiredError, FileNotFoundError),
+    rate_limit="2/m",
+    name="workers.google_labs_worker.generate_body_references"
+)
+def generate_body_references(self, koc_id: str, prompts: list[dict]) -> dict:
+    try:
+        return asyncio.run(_async_generate_body_references(self, koc_id, prompts))
+    except (SessionExpiredError, FileNotFoundError):
+        raise
+    except Exception as exc:
+        raise self.retry(exc=exc)
+
+async def _async_generate_angle_pack(task, koc_id: str, prompts: list[dict]) -> dict:
+    output_dir = Path(settings.STORAGE_BASE_PATH) / koc_id / "assets" / "angles"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    saved_files = {}
+
+    # Chuẩn bị Face-Lock helpers
+    from app.koc_studio.services.face_consistency_processor import get_face_lock_processor
+    from app.koc_studio.services.character_dna_service import CharacterDNAService
+
+    face_ref_path = Path(settings.STORAGE_BASE_PATH) / koc_id / "assets" / "faces" / "face_reference.png"
+    hair_suffix = CharacterDNAService().build_hair_prompt_suffix(koc_id)
+    face_lock = get_face_lock_processor()
+
+    async with async_playwright() as p:
+        browser, context, page = await _async_setup_playwright_flow(p)
+        await _configure_flow_image_generation(page, count=1)
+
+        for i, item in enumerate(prompts):
+            angle_name = item["angle_name"]
+            # Inject hair fingerprint vào prompt để lock tóc
+            prompt = item["prompt"]
+            if hair_suffix:
+                prompt = f"{prompt}\n{hair_suffix}"
+            filename = item["filename"]
+            logger.info(f"Generating angle reference {angle_name} for KOC {koc_id}")
+            try:
+                file_paths = await _generate_single_image(
+                    page, prompt, output_dir, koc_id, i, expected_count=1
+                )
+                if file_paths:
+                    target_path = output_dir / filename
+                    if target_path.exists():
+                        target_path.unlink()
+                    shutil.move(str(file_paths[0]), str(target_path))
+                    saved_files[angle_name] = filename
+
+                    # ── Face-Lock Pipeline ─────────────────────────────────────
+                    if face_ref_path.exists():
+                        try:
+                            lock_result = face_lock.process(target_path, koc_id, face_ref_path)
+                            logger.info(
+                                f"[FaceLock] angles/{filename}: "
+                                f"sim={lock_result['similarity_before']:.3f} → "
+                                f"{lock_result['similarity_after']:.3f} [{lock_result['status']}]"
+                            )
+                        except Exception as lock_err:
+                            logger.warning(f"[FaceLock] angles/{filename} failed (non-blocking): {lock_err}")
+                    # ──────────────────────────────────────────────────────────
+
+                await asyncio.sleep(2.0)
+            except Exception as e:
+                logger.exception(f"Failed to generate angle reference {angle_name}")
+                continue
+
+        if not settings.GOOGLE_FLOW_CDP_URL:
+            await browser.close()
+
+    if not saved_files:
+        raise ImageGenerationError("Zero angle pack references successfully created.")
+
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.database import AsyncSessionLocal
+    async with AsyncSessionLocal() as session:
+        koc = await session.get(KOCProfile, UUID(koc_id))
+        if koc:
+            asset_paths = dict(koc.asset_paths or {})
+            for an, fn in saved_files.items():
+                db_key = f"angle_{an}"
+                if an == "front_direct":
+                    db_key = "angle_front"
+                elif an == "three_quarter_left":
+                    db_key = "angle_3q_left"
+                elif an == "three_quarter_right":
+                    db_key = "angle_3q_right"
+                elif an == "profile_left":
+                    db_key = "angle_side_left"
+                elif an == "holding_product":
+                    db_key = "pose_holding_product"
+                elif an == "presenting_explaining":
+                    db_key = "pose_presenting"
+                asset_paths[db_key] = str(output_dir / fn)
+            koc.asset_paths = asset_paths
+            flag_modified(koc, "asset_paths")
+            await session.commit()
+
+    return {"koc_id": koc_id, "saved_files": saved_files}
+
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    autoretry_for=(ImageGenerationError, TimeoutError),
+    dont_autoretry_for=(SessionExpiredError, FileNotFoundError),
+    rate_limit="2/m",
+    name="workers.google_labs_worker.generate_angle_pack"
+)
+def generate_angle_pack(self, koc_id: str, prompts: list[dict]) -> dict:
+    try:
+        return asyncio.run(_async_generate_angle_pack(self, koc_id, prompts))
+    except (SessionExpiredError, FileNotFoundError):
+        raise
+    except Exception as exc:
+        raise self.retry(exc=exc)
+
+async def _async_generate_expression_sheet(task, koc_id: str, prompts: list[dict]) -> dict:
+    output_dir = Path(settings.STORAGE_BASE_PATH) / koc_id / "assets" / "expressions"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    saved_files = {}
+
+    # Chuẩn bị Face-Lock helpers
+    from app.koc_studio.services.face_consistency_processor import get_face_lock_processor
+
+    face_ref_path = Path(settings.STORAGE_BASE_PATH) / koc_id / "assets" / "faces" / "face_reference.png"
+    face_lock = get_face_lock_processor()
+
+    async with async_playwright() as p:
+        browser, context, page = await _async_setup_playwright_flow(p)
+        await _configure_flow_image_generation(page, count=1)
+
+        for i, item in enumerate(prompts):
+            expression_name = item["expression_name"]
+            prompt = item["prompt"]
+            filename = item["filename"]
+            logger.info(f"Generating expression reference {expression_name} for KOC {koc_id}")
+            try:
+                file_paths = await _generate_single_image(
+                    page, prompt, output_dir, koc_id, i, expected_count=1
+                )
+                if file_paths:
+                    target_path = output_dir / filename
+                    if target_path.exists():
+                        target_path.unlink()
+                    shutil.move(str(file_paths[0]), str(target_path))
+                    saved_files[expression_name] = filename
+
+                    # ── Face-Lock Pipeline ─────────────────────────────────────
+                    if face_ref_path.exists():
+                        try:
+                            lock_result = face_lock.process(target_path, koc_id, face_ref_path)
+                            logger.info(
+                                f"[FaceLock] expressions/{filename}: "
+                                f"sim={lock_result['similarity_before']:.3f} → "
+                                f"{lock_result['similarity_after']:.3f} [{lock_result['status']}]"
+                            )
+                        except Exception as lock_err:
+                            logger.warning(f"[FaceLock] expressions/{filename} failed (non-blocking): {lock_err}")
+                    # ──────────────────────────────────────────────────────────
+
+                await asyncio.sleep(2.0)
+            except Exception as e:
+                logger.exception(f"Failed to generate expression reference {expression_name}")
+                continue
+
+        if not settings.GOOGLE_FLOW_CDP_URL:
+            await browser.close()
+
+    if not saved_files:
+        raise ImageGenerationError("Zero expression sheet references successfully created.")
+
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.database import AsyncSessionLocal
+    async with AsyncSessionLocal() as session:
+        koc = await session.get(KOCProfile, UUID(koc_id))
+        if koc:
+            asset_paths = dict(koc.asset_paths or {})
+            for en, fn in saved_files.items():
+                db_key = f"expr_{en}"
+                if en == "smile_approachable":
+                    db_key = "expr_smile"
+                elif en == "speaking_engaging":
+                    db_key = "expr_speaking"
+                elif en == "sincere_honest":
+                    db_key = "expr_sincere"
+                asset_paths[db_key] = str(output_dir / fn)
+            koc.asset_paths = asset_paths
+            flag_modified(koc, "asset_paths")
+            await session.commit()
+
+    return {"koc_id": koc_id, "saved_files": saved_files}
+
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    autoretry_for=(ImageGenerationError, TimeoutError),
+    dont_autoretry_for=(SessionExpiredError, FileNotFoundError),
+    rate_limit="2/m",
+    name="workers.google_labs_worker.generate_expression_sheet"
+)
+def generate_expression_sheet(self, koc_id: str, prompts: list[dict]) -> dict:
+    try:
+        return asyncio.run(_async_generate_expression_sheet(self, koc_id, prompts))
     except (SessionExpiredError, FileNotFoundError):
         raise
     except Exception as exc:

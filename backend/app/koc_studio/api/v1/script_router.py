@@ -178,7 +178,7 @@ async def confirm_script(
 ):
     """
     Mark a script as confirmed.
-    Body: `{"script_filename": str, "score_report": ScriptScoreReport}`
+    Body: `{"script_filename": str, "score_report": ScriptScoreReport, "script": ReviewScript | None}`
     Sets phase_5=passed if score thresholds are met.
     """
     try:
@@ -186,11 +186,16 @@ async def confirm_script(
         script_filename = str(body.get("script_filename", ""))
         if not script_filename.strip():
             raise ScriptError("script_filename is required.")
+        
+        script_data = body.get("script")
+        script = ReviewScript.model_validate(script_data) if script_data else None
+
         koc = await script_service.confirm_script(
             db=db,
             koc_id=koc_id,
             script_filename=script_filename,
             score_report=score_report,
+            script=script,
         )
         return {
             "koc_id": str(koc.id),

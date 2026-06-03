@@ -31,6 +31,43 @@ def _campaign_dir(campaign_id: UUID) -> Path:
     return _CAMPAIGN_BASE / str(campaign_id)
 
 
+def _build_character_dna_context(koc: KOCProfile) -> str:
+    """
+    Đọc character_dna.json + character_seed_prompt.txt của KOC và trả về
+    một đoạn text inject vào scene prompt để đảm bảo nhân vật đồng nhất.
+    Trả về chuỗi rỗng nếu DNA chưa sẵn sàng.
+    """
+    asset_paths = koc.asset_paths or {}
+    lines = []
+
+    # Character seed prompt (mô tả khuôn mặt đã confirm)
+    seed_path_str = asset_paths.get("character_seed_prompt", "")
+    if seed_path_str and Path(seed_path_str).exists():
+        seed_text = Path(seed_path_str).read_text(encoding="utf-8").strip()
+        lines.append(f"CHARACTER SEED (must match exactly): {seed_text}")
+
+    # Hair fingerprint từ DNA
+    dna_path_str = asset_paths.get("character_dna", "")
+    if dna_path_str and Path(dna_path_str).exists():
+        try:
+            dna = json.loads(Path(dna_path_str).read_text(encoding="utf-8"))
+            hair = dna.get("hair", {})
+            hair_desc = hair.get("prompt_descriptor", "")
+            if not hair_desc:
+                parts = [hair.get("color", ""), hair.get("length", ""), hair.get("style", "")]
+                hair_desc = ", ".join(p for p in parts if p)
+            if hair_desc:
+                lines.append(f"HAIR (DO NOT CHANGE): {hair_desc}")
+            skin = dna.get("skin_tone", {})
+            if skin.get("description"):
+                lines.append(f"SKIN TONE: {skin['description']} ({skin.get('hex', '')})")
+        except Exception:
+            pass
+
+    return "\n".join(lines)
+    return _CAMPAIGN_BASE / str(campaign_id)
+
+
 class ScenePromptError(Exception):
     """Raised when scene prompt generation fails."""
 
@@ -62,6 +99,14 @@ async def generate_image_prompts(db: AsyncSession, campaign_id: UUID) -> list[di
             product_info_json=json.dumps(campaign.product_info, ensure_ascii=False),
             scene=_SceneView(scene),
         )
+
+        # ── Character DNA injection ────────────────────────────────────────────
+        # Lấy character_seed_prompt và hair fingerprint để lock nhân vật
+        _dna_context = _build_character_dna_context(koc)
+        if _dna_context:
+            rendered = rendered + f"\n\nCHARACTER CONSISTENCY LOCK:\n{_dna_context}"
+        # ─────────────────────────────────────────────────────────────────────
+
         response = model.generate_content(
             rendered,
             generation_config=GenerationConfig(temperature=0.8),

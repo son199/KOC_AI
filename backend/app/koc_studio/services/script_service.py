@@ -108,6 +108,7 @@ class ScriptService:
                 "hook_patterns": sb.get("hook_patterns", [])[:5],
                 "cta_patterns": sb.get("cta_patterns", [])[:3],
                 "banned_claims": sb.get("banned_claims", []),
+                "safe_claim_guidelines": sb.get("safe_claim_guidelines", []),
             }
         sales_brain_json = json.dumps(sales_brain_summary, ensure_ascii=False)
         product_json = json.dumps(request.product.model_dump(), ensure_ascii=False)
@@ -293,6 +294,7 @@ class ScriptService:
         koc_id: UUID,
         script_filename: str,
         score_report: ScriptScoreReport,
+        script: ReviewScript | None = None,
     ) -> KOCProfile:
         """
         Confirm a script as the KOC's test review script.
@@ -312,6 +314,13 @@ class ScriptService:
                 f"Script compliance score too low: {score_report.compliance_score} "
                 f"(minimum: {_SCORE_THRESHOLD_COMPLIANCE}). Fix compliance issues before confirming."
             )
+
+        if script:
+            script_path = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "scripts" / script_filename
+            script_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(script_path, "w", encoding="utf-8") as f:
+                json.dump(script.model_dump(), f, indent=2, ensure_ascii=False)
+            logger.info("Saved confirmed script modifications to disk for KOC %s", koc_id)
 
         phase_status = dict(koc.phase_status or {})
         phase_status["phase_5"] = "passed"

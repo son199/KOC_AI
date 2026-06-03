@@ -13,7 +13,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "6380:6379"
 
   backend:
     build: ./backend
@@ -25,6 +25,8 @@ services:
     env_file:
       - ./backend/.env
     environment:
+      DATABASE_URL: postgresql+asyncpg://koc_user:koc_pass@db:5432/koc_studio
+      REDIS_URL: redis://redis:6379/0
       GOOGLE_FLOW_CDP_URL: http://192.168.65.254:9222
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -40,6 +42,8 @@ services:
     env_file:
       - ./backend/.env
     environment:
+      DATABASE_URL: postgresql+asyncpg://koc_user:koc_pass@db:5432/koc_studio
+      REDIS_URL: redis://redis:6379/0
       GOOGLE_FLOW_CDP_URL: http://192.168.65.254:9222
     extra_hosts:
       - "host.docker.internal:host-gateway"

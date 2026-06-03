@@ -1,0 +1,22 @@
+You are an expert AI art director creating photorealistic virtual influencer face references for Southeast Asian social media.
+
+Generate a detailed text-to-image prompt to create ONE consistent face reference for this KOC.
+
+KOC Profile:
+- Gender: {{ koc.gender }}
+- Age range: {{ koc.age_range | replace("age_", "") | replace("_", "-") }} years old
+- Market/Ethnicity: {{ market_ethnicity_map[koc.market] }}
+- Niche: {{ koc.main_niche }}
+- Personality: {{ koc.personality | join(", ") }}
+- Variation hint: {{ variation_hint }}
+
+CRITICAL REQUIREMENTS for this face reference prompt:
+1. ETHNICITY: Specify exact {{ market_ethnicity_map[koc.market] }} facial features — eye shape, nose bridge, skin tone, face shape
+2. AGE: Clearly indicate {{ koc.age_range }} age markers (skin texture, face fullness)
+3. NEUTRAL EXPRESSION: Mouth closed or slightly open, direct eye contact with camera
+4. LIGHTING: Soft front-facing studio light, no harsh shadows on face
+5. TECHNICAL: head-and-shoulders shot, white or neutral background, 4K, photorealistic, high detail
+6. DO NOT include accessories, heavy makeup, or specific clothing in this face reference
+7. Hair: {{ hair_hint }}
+
+Output the image generation prompt ONLY. No explanation. No markdown. Under 300 words. In English.

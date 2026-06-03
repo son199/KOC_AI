@@ -1,8 +1,19 @@
 import React, { useState, useEffect } from "react";
-import { Image, Sparkles, Loader2, Check, Eye, ChevronRight, X } from "lucide-react";
+import { Image, Sparkles, Loader2, Check, Eye, ChevronRight, X, Shield, AlertTriangle, Dna } from "lucide-react";
 import { toast } from "sonner";
 import api from "../../../lib/api";
 import { useTaskStatus, useKOCAssets, useSelectMainVisual } from "../hooks/useTaskStatus";
+
+interface CharacterDNASummary {
+  koc_id: string;
+  version: string;
+  embedding_status: "ready" | "not_extracted" | "corrupted";
+  face_embedding_dim: number | null;
+  skin_tone?: { hex?: string; description?: string };
+  hair?: { color?: string; length?: string; style?: string; prompt_descriptor?: string };
+  face_reference_path: string;
+  dna_ready: boolean;
+}
 
 interface VisualIdentityPanelProps {
   kocId: string;
@@ -16,11 +27,22 @@ export const VisualIdentityPanel: React.FC<VisualIdentityPanelProps> = ({ kocId,
   const [progress, setProgress] = useState<number>(0);
   const [previewModal, setPreviewModal] = useState<string | null>(null);
   const [isTriggering, setIsTriggering] = useState<boolean>(false);
+  const [dna, setDna] = useState<CharacterDNASummary | null>(null);
+  const [isDnaLoading, setIsDnaLoading] = useState<boolean>(false);
 
   // TanStack Query Hook integration
   const { data: taskData } = useTaskStatus(kocId, taskId);
   const { data: assets, refetch: refetchAssets, isLoading: isAssetsLoading } = useKOCAssets(kocId, true);
   const { mutate: selectMain, isPending: isSelecting } = useSelectMainVisual(kocId);
+
+  // Load Character DNA
+  useEffect(() => {
+    setIsDnaLoading(true);
+    api.get(`/api/v1/visual/${kocId}/character-dna`)
+      .then((res) => setDna(res.data))
+      .catch(() => setDna(null))
+      .finally(() => setIsDnaLoading(false));
+  }, [kocId]);
 
   // Fake animated progress bar effect (ticks from 0 to 90% in 60s)
   useEffect(() => {
@@ -88,7 +110,53 @@ export const VisualIdentityPanel: React.FC<VisualIdentityPanelProps> = ({ kocId,
 
   return (
     <div className="space-y-8 animate-fade-in">
-      
+
+      {/* 0. Character DNA Card */}
+      <div className="glass-panel p-5 rounded-2xl border border-indigo-500/20 bg-indigo-950/10">
+        <div className="flex items-center space-x-2 mb-3">
+          <Dna className="w-4 h-4 text-indigo-400" />
+          <h3 className="font-bold text-white text-sm">Character DNA</h3>
+          {isDnaLoading && <Loader2 className="w-3 h-3 animate-spin text-indigo-400" />}
+        </div>
+        {dna?.dna_ready ? (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="flex flex-col space-y-1">
+              <span className="text-slate-500 uppercase tracking-widest text-[9px]">Trạng thái</span>
+              <span className="flex items-center space-x-1 text-green-400 font-semibold">
+                <Shield className="w-3 h-3" />
+                <span>Đã lock ({dna.face_embedding_dim}D)</span>
+              </span>
+            </div>
+            {dna.skin_tone?.description && (
+              <div className="flex flex-col space-y-1">
+                <span className="text-slate-500 uppercase tracking-widest text-[9px]">Tông da</span>
+                <span className="flex items-center space-x-1.5 text-slate-300">
+                  {dna.skin_tone.hex && (
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/20 inline-block flex-shrink-0"
+                      style={{ backgroundColor: dna.skin_tone.hex }}
+                    />
+                  )}
+                  <span>{dna.skin_tone.description}</span>
+                </span>
+              </div>
+            )}
+            {dna.hair && (
+              <div className="flex flex-col space-y-1 col-span-2">
+                <span className="text-slate-500 uppercase tracking-widest text-[9px]">Tóc (Locked)</span>
+                <span className="text-slate-300 line-clamp-2">
+                  {dna.hair.prompt_descriptor || [dna.hair.color, dna.hair.length, dna.hair.style].filter(Boolean).join(", ")}
+                </span>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500 italic">
+            {isDnaLoading ? "Đang tải DNA..." : "Character DNA chưa sẵn sàng — xác nhận ảnh face anchor ở Phase 2A để tạo DNA."}
+          </p>
+        )}
+      </div>
+
       {/* 1. Control / Trigger Section */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="md:col-span-2 glass-panel p-6 rounded-2xl border border-white/10 space-y-4">
@@ -188,6 +256,15 @@ export const VisualIdentityPanel: React.FC<VisualIdentityPanelProps> = ({ kocId,
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
             {assets.map((asset) => {
               const isConfirmed = confirmedMainFile !== null && asset.filename === "portrait.png";
+              // Face score nếu có trong asset metadata
+              const faceScore: number | undefined = (asset as any).face_score;
+              const scoreColor = faceScore === undefined
+                ? ""
+                : faceScore >= 0.90
+                  ? "bg-green-500"
+                  : faceScore >= 0.85
+                    ? "bg-yellow-500"
+                    : "bg-red-500";
               return (
                 <div
                   key={asset.filename}
@@ -232,6 +309,19 @@ export const VisualIdentityPanel: React.FC<VisualIdentityPanelProps> = ({ kocId,
                   {isConfirmed && (
                     <span className="absolute top-2 right-2 bg-green-500 text-white p-1 rounded-full text-xs shadow-md">
                       <Check className="w-3.5 h-3.5" />
+                    </span>
+                  )}
+
+                  {/* Face similarity score badge */}
+                  {faceScore !== undefined && (
+                    <span className={`absolute top-2 left-2 ${scoreColor} text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full shadow`}>
+                      {faceScore >= 0.90 ? (
+                        <span className="flex items-center space-x-0.5"><Shield className="w-2.5 h-2.5" /><span>{(faceScore * 100).toFixed(0)}%</span></span>
+                      ) : faceScore >= 0.85 ? (
+                        <span className="flex items-center space-x-0.5"><AlertTriangle className="w-2.5 h-2.5" /><span>{(faceScore * 100).toFixed(0)}%</span></span>
+                      ) : (
+                        <span>{(faceScore * 100).toFixed(0)}%</span>
+                      )}
                     </span>
                   )}
                 </div>

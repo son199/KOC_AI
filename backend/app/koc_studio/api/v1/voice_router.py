@@ -4,116 +4,194 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+import os
 
 from app.database import get_db
 from app.celery_app import celery_app
 from app.core.config import settings
 from app.koc_studio.services.koc_service import KOCService
-from app.koc_studio.services.voice_service import VoiceService, VoiceSynthesisError, VoiceAssetNotFoundError
+from app.koc_studio.services.voice_service import VoiceService, VOICE_PRESETS
 from app.koc_studio.workers.voice_worker import generate_voice_sample_task
+from app.koc_studio.workers.exceptions import VoiceSynthesisError, VoiceConfigError, VoiceAssetNotFoundError
 from app.koc_studio.models.schemas import (
+    VoicePreset,
+    AutoGenerateSpeakingStyleRequest,
     GenerateVoiceSampleRequest,
     GenerateVoiceSampleResponse,
     TaskStatusResponse,
     VoiceAssetResponse,
     ConfirmVoiceRequest,
-    KOCProfileResponse
+    KOCProfileResponse,
+    Phase3StatusResponse
 )
 
 logger = logging.getLogger("voice_router")
 router = APIRouter(prefix="/voice", tags=["Voice Identity"])
 voice_service = VoiceService()
 
-PRESETS = [
-    {
-        "id": "female_young_warm",
-        "name": "Hoài Mỹ (Young & Warm)",
-        "gender": "female",
-        "tone": "warm",
-        "suitable_niches": ["beauty", "lifestyle", "fashion", "parenting"],
-        "default_speed": 1.0,
-        "default_pitch": 0
-    },
-    {
-        "id": "female_energetic_sales",
-        "name": "Thảo Vy (Energetic Sales)",
-        "gender": "female",
-        "tone": "energetic",
-        "suitable_niches": ["beauty", "food", "fitness"],
-        "default_speed": 1.05,
-        "default_pitch": 1
-    },
-    {
-        "id": "male_trustworthy_expert",
-        "name": "Quốc Nam (Trustworthy Expert)",
-        "gender": "male",
-        "tone": "expert",
-        "suitable_niches": ["tech", "finance", "health"],
-        "default_speed": 0.95,
-        "default_pitch": -1
-    },
-    {
-        "id": "neutral_clean_narrator",
-        "name": "Thanh Trí (Clean Narrator)",
-        "gender": "neutral",
-        "tone": "friendly",
-        "suitable_niches": ["travel", "education", "lifestyle"],
-        "default_speed": 1.0,
-        "default_pitch": 0
-    }
-]
-
 @router.get(
     "/presets",
-    summary="Get all KOC voice presets"
+    response_model=list[VoicePreset],
+    summary="Get all global voice presets"
 )
 async def get_voice_presets():
-    return PRESETS
-
-@router.post(
-    "/{koc_id}/generate-sample",
-    response_model=GenerateVoiceSampleResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="Generate a KOC voice sample in background"
-)
-async def generate_voice_sample(
-    koc_id: UUID,
-    body: GenerateVoiceSampleRequest,
-    db: AsyncSession = Depends(get_db)
-):
+    """Return danh sách VOICE_PRESETS từ VoiceService. Trả về list[VoicePreset]"""
     try:
-        # Validate KOC profile exists
-        await KOCService.get_koc_or_404(db, koc_id)
-
-        # Dispatch Celery worker task (non-blocking)
-        task = generate_voice_sample_task.delay(
-            koc_id=str(koc_id),
-            voice_config=body.voice_config.model_dump(),
-            speaking_style=body.speaking_style.model_dump() if body.speaking_style else None,
-            sample_script=body.sample_script
+        # Convert dictionary list to schema
+        presets = []
+        for p in VOICE_PRESETS:
+            presets.append(VoicePreset(
+                id=p["id"],
+                name=p["name"],
+                description=p["description"],
+                gender=p["gender"],
+                tone=p["tone"],
+                age_tone=p["age_tone"],
+                suitable_niches=p["suitable_niches"],
+                default_speed=p["default_speed"],
+                default_pitch=p["default_pitch"],
+                default_emotion=p["default_emotion"],
+                default_stability=p["default_stability"],
+                preview_text=p["preview_text"]
+            ))
+        return presets
+    except Exception as e:
+        logger.error(f"Error fetching voice presets: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error listing presets: {str(e)}"
         )
 
-        return GenerateVoiceSampleResponse(
-            task_id=task.id,
-            koc_id=koc_id,
-            message="KOC voice identity synthesis task successfully queued.",
-            estimated_time_seconds=30  # approx 30 seconds for TTS + LLM
+@router.post(
+    "/{koc_id}/speaking-style/auto-generate",
+    summary="Auto-generate KOC speaking style synchronously"
+)
+async def auto_generate_speaking_style(
+    koc_id: UUID,
+    body: AutoGenerateSpeakingStyleRequest,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    1. Validate phase_1 passed
+    2. Gọi VoiceService.generate_speaking_style() TRỰC TIẾP
+    3. Lưu speaking_style.json vào assets/voice/
+    4. Update koc.speaking_style trong DB
+    """
+    try:
+        koc = await KOCService.get_koc_or_404(db, koc_id)
+        
+        # Validate phase_1 passed
+        p1 = koc.phase_status.get("phase_1")
+        if p1 != "passed":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot generate speaking style because phase_1 is: {p1}. Must be 'passed'."
+            )
+
+        speaking_style = await voice_service.generate_speaking_style(
+            koc=koc,
+            product_category_hint=body.product_category_hint
+        )
+
+        # Write to JSON file
+        voice_dir = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "assets" / "voice"
+        voice_dir.mkdir(parents=True, exist_ok=True)
+        style_path = voice_dir / "speaking_style.json"
+        import json
+        style_path.write_text(json.dumps(speaking_style, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        # Update DB KOC
+        koc.speaking_style = speaking_style
+        from sqlalchemy.orm.attributes import flag_modified
+        flag_modified(koc, "speaking_style")
+        
+        await db.commit()
+        await db.refresh(koc)
+
+        return speaking_style
+    except VoiceConfigError as vce:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(vce)
         )
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to dispatch voice generation task: {e}")
+        logger.error(f"Error auto-generating speaking style: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred while launching voice generation task: {str(e)}"
+            detail=f"Internal error: {str(e)}"
         )
 
 @router.get(
-    "/{koc_id}/status/{task_id}",
-    response_model=TaskStatusResponse,
-    summary="Get voice generation task status"
+    "/{koc_id}/speaking-style",
+    summary="Get KOC speaking style"
 )
-async def get_task_status(koc_id: UUID, task_id: str):
+async def get_speaking_style(koc_id: UUID, db: AsyncSession = Depends(get_db)):
+    """Return koc.speaking_style hiện tại. 404 nếu chưa có."""
+    koc = await KOCService.get_koc_or_404(db, koc_id)
+    if not koc.speaking_style:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Speaking style has not been generated yet for this KOC profile."
+        )
+    return koc.speaking_style
+
+@router.post(
+    "/{koc_id}/samples/generate",
+    response_model=GenerateVoiceSampleResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Queue background voice sample generation"
+)
+async def generate_voice_sample_endpoint(
+    koc_id: UUID,
+    body: GenerateVoiceSampleRequest,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    1. Validate koc tồn tại
+    2. Tính sample_index = số file hiện có trong assets/voice/samples/ + 1
+    3. Dispatch Celery task
+    """
+    try:
+        koc = await KOCService.get_koc_or_404(db, koc_id)
+
+        samples_dir = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "assets" / "voice" / "samples"
+        sample_index = 1
+        if samples_dir.exists():
+            mp3_files = list(samples_dir.glob("*.mp3"))
+            sample_index = len(mp3_files) + 1
+
+        task = generate_voice_sample_task.delay(
+            koc_id=str(koc.id),
+            voice_config=body.voice_config.model_dump(),
+            speaking_style=body.speaking_style.model_dump() if body.speaking_style else None,
+            sample_script=body.sample_script,
+            sample_index=sample_index
+        )
+
+        return GenerateVoiceSampleResponse(
+            task_id=task.id,
+            koc_id=koc.id,
+            message="KOC voice synthesis task queued successfully.",
+            estimated_time_seconds=60
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error queueing voice sample: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+@router.get(
+    "/{koc_id}/samples/status/{task_id}",
+    response_model=TaskStatusResponse,
+    summary="Get status of voice sample generation task"
+)
+async def get_voice_sample_status(koc_id: UUID, task_id: str):
+    """Poll Celery task status."""
     try:
         res = celery_app.AsyncResult(task_id)
         status_val = res.state
@@ -132,76 +210,145 @@ async def get_task_status(koc_id: UUID, task_id: str):
             error=error_val
         )
     except Exception as e:
+        logger.error(f"Error fetching task status: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to query celery task status: {str(e)}"
+            detail=str(e)
         )
 
 @router.get(
-    "/{koc_id}/assets",
+    "/{koc_id}/samples",
     response_model=list[VoiceAssetResponse],
-    summary="List all generated voice samples"
+    summary="List all sample MP3s in assets/voice/samples/"
 )
-async def list_voice_assets(koc_id: UUID, db: AsyncSession = Depends(get_db)):
+async def list_voice_samples(koc_id: UUID, db: AsyncSession = Depends(get_db)):
+    """List tất cả MP3 trong assets/voice/samples/ với duration"""
     try:
         await KOCService.get_koc_or_404(db, koc_id)
-
-        voice_dir = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "assets" / "voice"
-        if not voice_dir.exists():
+        samples_dir = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "assets" / "voice" / "samples"
+        if not samples_dir.exists():
             return []
 
+        from datetime import datetime
         assets = []
-        for file in voice_dir.glob("*.mp3"):
+        for file in samples_dir.glob("*.mp3"):
             stat = file.stat()
+            duration = voice_service.get_audio_duration(file)
             assets.append(VoiceAssetResponse(
                 filename=file.name,
-                url=f"/api/v1/voice/{koc_id}/assets/{file.name}",
+                url=f"/api/v1/voice/{koc_id}/samples/{file.name}",
                 size_bytes=stat.st_size,
-                created_at=stat.st_mtime
+                duration_seconds=duration,
+                created_at=datetime.fromtimestamp(stat.st_mtime)
             ))
 
-        # Sort by creation time desc
+        # Sort desc by filename index/creation time
         assets.sort(key=lambda x: x.created_at, reverse=True)
         return assets
     except HTTPException:
         raise
     except Exception as e:
+        logger.error(f"Error listing voice samples: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to retrieve voice assets: {str(e)}"
+            detail=str(e)
         )
 
 @router.get(
-    "/{koc_id}/assets/{filename}",
-    summary="Download specific voice sample MP3 directly"
+    "/{koc_id}/samples/{filename}",
+    summary="Serve KOC voice sample audio file"
 )
-async def get_voice_asset(koc_id: UUID, filename: str):
+async def serve_voice_sample(koc_id: UUID, filename: str):
+    """Serve MP3 file with path-traversal check."""
     # Path traversal protection
     if ".." in filename or filename.startswith("/") or "\\" in filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid filename path traversal patterns detected."
         )
-
-    file_path = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "assets" / "voice" / filename
-    if not file_path.exists():
+    if not filename.endswith(".mp3"):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Voice asset file was not found on local storage."
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only .mp3 audio files are allowed."
         )
+
+    file_path = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "assets" / "voice" / "samples" / filename
+    if not file_path.exists():
+        # Fallback to main audio folder if they look for confirmed sample_voice.mp3
+        file_path = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "assets" / "voice" / filename
+        if not file_path.exists():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Voice asset file '{filename}' was not found."
+            )
 
     return FileResponse(str(file_path), media_type="audio/mpeg")
 
 @router.post(
+    "/{koc_id}/preview",
+    summary="Quick preview voice synthesis (synchronous, max 100 chars)"
+)
+async def preview_voice_synthesis(
+    koc_id: UUID,
+    body: dict,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    POST /voice/{koc_id}/preview
+    Body: { "text": str (max 100 chars), "voice_config": dict }
+    Generate TTS NGAY (synchronous, không qua Celery).
+    Lưu tạm vào assets/voice/preview_temp.mp3 (overwrite mỗi lần)
+    Response: FileResponse trả về audio trực tiếp
+    """
+    text = body.get("text")
+    voice_config = body.get("voice_config")
+
+    if not text or not voice_config:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Fields 'text' and 'voice_config' are required."
+        )
+
+    if len(text) > 100:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Text length for preview endpoint must not exceed 100 characters."
+        )
+
+    try:
+        await KOCService.get_koc_or_404(db, koc_id)
+
+        voice_dir = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "assets" / "voice"
+        voice_dir.mkdir(parents=True, exist_ok=True)
+        preview_path = voice_dir / "preview_temp.mp3"
+
+        await voice_service.synthesize_omnivoice(text, voice_config, preview_path)
+        return FileResponse(str(preview_path), media_type="audio/mpeg")
+    except VoiceSynthesisError as vse:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(vse)
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error synthesizing preview: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+@router.post(
     "/{koc_id}/confirm",
     response_model=KOCProfileResponse,
-    summary="Confirm KOC voice sample reference"
+    summary="Confirm selected KOC voice candidate"
 )
-async def confirm_voice(
+async def confirm_voice_endpoint(
     koc_id: UUID,
     body: ConfirmVoiceRequest,
     db: AsyncSession = Depends(get_db)
 ):
+    """Confirm voice selection and transition status."""
     try:
         koc = await voice_service.confirm_voice(
             db=db,
@@ -213,13 +360,66 @@ async def confirm_voice(
         return koc
     except VoiceAssetNotFoundError as vanf:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=status.HTTP_404_NOT_FOUND,
             detail=str(vanf)
+        )
+    except VoiceConfigError as vce:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(vce)
         )
     except HTTPException:
         raise
     except Exception as e:
+        logger.error(f"Error confirming voice: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred while confirming KOC voice reference: {str(e)}"
+            detail=str(e)
+        )
+
+@router.get(
+    "/{koc_id}/status",
+    response_model=Phase3StatusResponse,
+    summary="Get status of Phase 3 Voice Identity"
+)
+async def get_phase3_status(koc_id: UUID, db: AsyncSession = Depends(get_db)):
+    """Return Phase3StatusResponse"""
+    try:
+        koc = await KOCService.get_koc_or_404(db, koc_id)
+
+        samples_dir = Path(settings.STORAGE_BASE_PATH) / str(koc_id) / "assets" / "voice" / "samples"
+        samples_count = 0
+        if samples_dir.exists():
+            samples_count = len(list(samples_dir.glob("*.mp3")))
+
+        speaking_style_generated = bool(koc.speaking_style)
+        sample_confirmed = koc.phase_status.get("phase_3") == "passed"
+        
+        phase_3 = koc.phase_status.get("phase_3", "not_started")
+        
+        # Check missing items
+        missing_items = []
+        if not speaking_style_generated:
+            missing_items.append("speaking_style")
+        if samples_count == 0:
+            missing_items.append("voice_sample_candidates")
+        if not sample_confirmed:
+            missing_items.append("confirmed_sample_voice")
+
+        return Phase3StatusResponse(
+            koc_id=koc.id,
+            speaking_style_generated=speaking_style_generated,
+            samples_count=samples_count,
+            sample_confirmed=sample_confirmed,
+            phase_3=phase_3,
+            voice_config=koc.voice_config or None,
+            missing_items=missing_items
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error checking Phase 3 status: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
         )

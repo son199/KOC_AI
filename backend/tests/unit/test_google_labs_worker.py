@@ -29,6 +29,7 @@ async def test_session_expired_detection(mock_playwright):
     # Mock redirection to accounts URL
     mock_page.url = "https://accounts.google.com/signin/v2"
 
-    with patch("pathlib.Path.exists", return_value=True):
+    with patch("pathlib.Path.exists", return_value=True), \
+         patch("pathlib.Path.read_text", return_value='{"cookies": []}'):
         with pytest.raises(SessionExpiredError):
             await _async_generate_koc_visuals(None, "123", ["prompt1"], 1)

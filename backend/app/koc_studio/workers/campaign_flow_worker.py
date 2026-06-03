@@ -46,6 +46,7 @@ async def _async_generate_scene_images(campaign_id: str) -> dict:
     from sqlalchemy import select
     from sqlalchemy.orm.attributes import flag_modified
     from app.koc_studio.models.campaign import AffiliateCampaign
+    from app.koc_studio.services.face_consistency_processor import get_face_lock_processor
 
     engine = create_async_engine(settings.DATABASE_URL)
     async_session = async_sessionmaker(engine, expire_on_commit=False)
@@ -67,6 +68,17 @@ async def _async_generate_scene_images(campaign_id: str) -> dict:
         images_dir = _campaign_images_dir(campaign_id)
         images_dir.mkdir(parents=True, exist_ok=True)
 
+        # Face-lock setup: lấy koc_id và face_reference_path
+        koc_id = str(campaign.koc_id) if hasattr(campaign, "koc_id") else None
+        face_ref_path = None
+        if koc_id:
+            face_ref_path = (
+                Path(settings.STORAGE_BASE_PATH) / koc_id / "assets" / "faces" / "face_reference.png"
+            )
+            if not face_ref_path.exists():
+                face_ref_path = None
+        face_lock = get_face_lock_processor() if face_ref_path else None
+
         saved_paths: dict[int, str] = {}
         failed_scenes: list[int] = []
 
@@ -85,7 +97,21 @@ async def _async_generate_scene_images(campaign_id: str) -> dict:
                 )
                 if success:
                     saved_paths[index] = str(dest)
-                else:
+
+                    # ── Face-Lock Pipeline ───────────────────────────────────
+                    if face_lock and koc_id and face_ref_path:
+                        try:
+                            lock_result = face_lock.process(dest, koc_id, face_ref_path)
+                            logger.info(
+                                "Scene %d face-lock: sim=%.3f→%.3f [%s]",
+                                index,
+                                lock_result["similarity_before"],
+                                lock_result["similarity_after"],
+                                lock_result["status"],
+                            )
+                        except Exception as lock_err:
+                            logger.warning("Scene %d face-lock failed (non-blocking): %s", index, lock_err)
+                    # ────────────────────────────────────────────────────────
                     failed_scenes.append(index)
 
         # Update campaign

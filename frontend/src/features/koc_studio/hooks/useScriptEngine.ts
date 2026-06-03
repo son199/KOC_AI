@@ -15,7 +15,7 @@ export function useGenerateScript(kocId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (request: GenerateScriptRequest) =>
-      api.post<GenerateScriptResponse>(`/kocs/${kocId}/scripts/generate`, request).then((r) => r.data),
+      api.post<GenerateScriptResponse>(`/api/v1/scripts/${kocId}/generate`, request, { timeout: 120000 }).then((r) => r.data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SCRIPT_KEY(kocId) });
     },
@@ -27,7 +27,7 @@ export function useGenerateScript(kocId: string) {
 export function useScoreScript(kocId: string) {
   return useMutation({
     mutationFn: (script: ReviewScript) =>
-      api.post<ScriptScoreReport>(`/kocs/${kocId}/scripts/score`, script).then((r) => r.data),
+      api.post<ScriptScoreReport>(`/api/v1/scripts/${kocId}/score`, script, { timeout: 120000 }).then((r) => r.data),
   });
 }
 
@@ -37,8 +37,8 @@ export function useScriptList(kocId: string) {
   return useQuery({
     queryKey: [...SCRIPT_KEY(kocId), "list"],
     queryFn: () => api.get<{ filename: string; size_bytes: number; created_at: number }[]>(
-      `/kocs/${kocId}/scripts/list`
-    ),
+      `/api/v1/scripts/${kocId}/list`
+    ).then((r) => r.data),
   });
 }
 
@@ -47,7 +47,7 @@ export function useScriptList(kocId: string) {
 export function useLoadScript(kocId: string, filename: string | null) {
   return useQuery({
     queryKey: [...SCRIPT_KEY(kocId), "load", filename],
-    queryFn: () => api.get<ReviewScript>(`/kocs/${kocId}/scripts/load/${filename}`),
+    queryFn: () => api.get<ReviewScript>(`/api/v1/scripts/${kocId}/load/${filename}`).then((r) => r.data),
     enabled: !!filename,
   });
 }
@@ -66,8 +66,9 @@ export function useRegenerateSegment(kocId: string) {
       instruction: string;
     }) =>
       api.post<ReviewScript>(
-        `/kocs/${kocId}/scripts/segment/${segmentIndex}/regen`,
-        { script, instruction }
+        `/api/v1/scripts/${kocId}/segment/${segmentIndex}/regen`,
+        { script, instruction },
+        { timeout: 120000 }
       ).then((r) => r.data),
   });
 }
@@ -80,13 +81,16 @@ export function useConfirmScript(kocId: string) {
     mutationFn: ({
       scriptFilename,
       scoreReport,
+      script,
     }: {
       scriptFilename: string;
       scoreReport: ScriptScoreReport;
+      script?: ReviewScript;
     }) =>
-      api.post(`/kocs/${kocId}/scripts/confirm`, {
+      api.post(`/api/v1/scripts/${kocId}/confirm`, {
         script_filename: scriptFilename,
         score_report: scoreReport,
+        script,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["koc", kocId] });

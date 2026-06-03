@@ -48,8 +48,21 @@ Rules:
 - If evidence is missing, use safe phrasing: "nếu bạn đang tìm...", "điểm mình thấy đáng chú ý là...", "theo thông tin sản phẩm...".
 - Keep spoken lines natural, short, and matching the KOC voice.
 - Segment timing must sum within ±8 seconds of target duration.
-- Avoid medical cure claims, guaranteed financial results, or unverified statistical claims.
+- STRICT COMPLIANCE (Avoid claims that trigger policy violations):
+  * NEVER use banned claims listed under "banned_claims" in the Sales Brain Summary.
+  * Follow the guidelines under "safe_claim_guidelines" in the Sales Brain Summary.
+  * NEVER use absolute, guaranteed, or aggressive claim words and their variations in the script text:
+    - Medical/Health: "chữa khỏi", "trị được", "điều trị", "đặc trị", "tận gốc", "hết bệnh", "khỏi hẳn", "chữa khỏi hoàn toàn", "cam kết trị khỏi", "100% hết bệnh", "doctor recommended", "clinically proven", "dứt điểm", "tuyệt đối", "không tác dụng phụ".
+    - Beauty/Skincare: "hết mụn", "hết mụn hoàn toàn", "sạch mụn sau X ngày", "trắng da cấp tốc", "xoá nếp nhăn sau 1 lần", "trẻ hoá tức thì", "giảm cân nhanh", "giảm X cân trong Y tuần", "đánh tan mỡ", "cam kết trắng", "bật tông sau 1 lần sử dụng".
+    - Financial/Business: "cam kết thu nhập", "lãi chắc chắn", "không thể thua lỗ", "đảm bảo không rủi ro", "triệu đơn hàng", "tăng thu nhập x3", "kiếm tiền dễ dàng", "làm giàu nhanh chóng", "chắc chắn thành công".
+    - Urgency/Scarcity: "chỉ còn 5 suất", "giá hôm nay thôi", "đặt ngay kẻo hết", "flash sale duy nhất bây giờ", "số lượng có hạn chỉ còn X cái".
+  * ALWAYS use soft, subjective, or support-oriented phrasing:
+    - Instead of "trị mụn", "hết mụn", "đặc trị mụn" -> use "hỗ trợ cải thiện mụn", "giúp giảm mụn dịu nhẹ", "giảm sưng viêm cho da", "làm dịu nốt mụn", "hỗ trợ chăm sóc da mụn", "giúp da thông thoáng ngăn ngừa mụn".
+    - Instead of "trắng da cấp tốc", "bật tông ngay lập tức" -> use "giúp da trông sáng mịn và đều màu hơn", "hỗ trợ cải thiện làn da xỉn màu", "dưỡng sáng da tự nhiên".
+    - Instead of "chữa khỏi", "trị dứt điểm" -> use "hỗ trợ cải thiện tình trạng", "làm dịu nhẹ da", "đồng hành cải thiện".
+    - Instead of "cam kết 100%", "chắc chắn hiệu quả" -> use "hỗ trợ mang lại hiệu quả tốt", "nhiều khách hàng đã trải nghiệm và phản hồi tích cực", "trải nghiệm thực tế cho thấy sự thay đổi tích cực".
 - CTA should encourage product discovery/link click — not force purchase or create false urgency.
 - Segments must have roles from: hook, problem, solution, proof, demo, objection, cta.
 - A valid script must have at least one hook segment and one cta segment.
 - Output valid JSON only. No markdown. No explanation.
+

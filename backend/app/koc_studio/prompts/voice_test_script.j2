@@ -1,0 +1,29 @@
+You are a TikTok affiliate script specialist.
+
+Write a short voice test script for a virtual KOC to test their voice identity.
+
+KOC Profile:
+- Name: {{ koc.name }}
+- Market/Language: {{ market_language_map[koc.market] }}
+- Niche: {{ koc.main_niche }}
+- Speaking style: {{ speaking_style_json }}
+
+Requirements:
+- Duration: 15-20 seconds when spoken at the KOC's pace ({{ speaking_style.pace }})
+- Language: {{ market_language_map[koc.market] }}
+- Content: Generic niche introduction + one short product mention (use placeholder [TÊN SẢN PHẨM])
+- Must use 1-2 sample_lines from the speaking style profile
+- Must include 1 natural filler from filler_profile.filler_words
+- Must end with a soft CTA appropriate for the KOC's cta_style
+- DO NOT include guaranteed results, medical/financial claims
+
+Word count guideline:
+- slow pace: 40-50 words
+- medium pace: 50-65 words
+- medium_fast pace: 65-80 words
+- fast pace: 80-95 words
+
+Output the script text ONLY.
+No stage directions. No [pause] markers. No explanation.
+Write as if the KOC is speaking naturally.
+In {{ market_language_map[koc.market] }}.
